@@ -55,6 +55,12 @@ impl SoundApp {
             p.set_speed(1.0);
             p.stop();
         }
+        if self.microphone_busy() && !self.engine.transport.recording && self.microphone_placement.is_none() {
+            if let Some(mic) = &mut self.services.microphone {
+                mic.cancel();
+            }
+            self.microphone_routes = None;
+        }
         if self.engine.transport.recording {
             self.finish_recording();
         }
@@ -91,7 +97,41 @@ impl SoundApp {
         self.edit_layout.follow_hold = false;
     }
 
+    pub fn microphone_busy(&self) -> bool {
+        self.microphone_routes.is_some()
+    }
+    pub(super) fn poll_microphone(&mut self) {
+        let Some(event) = self.services.microphone.as_mut().and_then(|mic| mic.poll()) else { return };
+        match event {
+            crate::CaptureEvent::Started => self.begin_recording(Vec::new()),
+            crate::CaptureEvent::Failed(error) => {
+                self.microphone_routes = None;
+                self.ui.status = crate::localized_format!("Cannot record: {err}", err = error);
+            }
+            crate::CaptureEvent::Finished(buffer, warning) => {
+                if self.engine.transport.recording {
+                    self.stop_play();
+                }
+                let routes = self.microphone_routes.take().unwrap_or_default();
+                if let Some(plan) = self.microphone_placement.take() {
+                    let ids = soundcraft_engine::io::place_input_recording(&mut self.engine, &plan, routes, &buffer);
+                    self.ui.status = if ids.is_empty() {
+                        crate::localization::text("Nothing was recorded: the record-enabled tracks received no input").into()
+                    } else {
+                        crate::localized_format!("Recorded {} clip(s)", ids.len())
+                    };
+                }
+                if !warning.is_empty() {
+                    self.ui.status.push_str(&format!(" ({warning})"));
+                }
+            }
+        }
+    }
+
     fn start_recording(&mut self) {
+        if self.microphone_busy() {
+            return;
+        }
         let armed = self.engine.session().tracks.iter().any(|t| t.mixer.record_arm);
         if !armed {
             let why = if self.engine.session().tracks.is_empty() {
@@ -116,6 +156,20 @@ impl SoundApp {
             .into();
             return;
         }
+        if audio_tracks && let Some(mic) = &mut self.services.microphone {
+            let routes = soundcraft_engine::io::input_takes(&self.engine, 2);
+            let width = routes.iter().map(|route| route.inputs.len()).sum::<usize>();
+            if width == 0 {
+                self.ui.status = crate::localization::text("no audio track is record-enabled").into();
+                return;
+            }
+            let rate = self.engine.session().sample_rate.hz();
+            let budget = soundcraft_engine::io::ACCOUNT_BUNDLE_BYTES / 4;
+            mic.prepare(rate, (budget / width.max(2) as u64) as u32);
+            self.microphone_routes = Some(routes);
+            self.ui.status = format!("{}…", crate::localization::text("Record"));
+            return;
+        }
         if audio_tracks {
             self.ensure_input();
         }
@@ -137,6 +191,10 @@ impl SoundApp {
                 crate::localization::text("Cannot record: no MIDI input device is connected (Setup > Playback Engine lists them)").into();
             return;
         };
+        self.begin_recording(takes);
+    }
+
+    fn begin_recording(&mut self, takes: Vec<soundcraft_engine::io::Take>) {
         self.lost_shown = 0;
         self.begin_midi_take();
         if let Some(p) = &self.player {
@@ -186,6 +244,7 @@ impl SoundApp {
     /// Arm the input for the record-enabled tracks; a session never saved records into its
     /// autosave folder. Returns the takes it records.
     fn arm_recorder(&mut self) -> Result<Vec<soundcraft_engine::io::Take>, String> {
+        let Some(r) = &mut self.recorder else { return Err(crate::localization::text("no audio input device").into()) };
         let name = soundcraft_engine::io::sanitize_name(&self.engine.session().name);
         // Without a settings folder the takes go under the temporary folder, in a folder of this
         // run's own that nobody else could have made first.
@@ -193,9 +252,8 @@ impl SoundApp {
             Some(d) => d.join(name),
             // A saved session records beside its file: `plan_takes` never uses this folder.
             None if self.engine.path.is_some() => std::path::PathBuf::new(),
-            None => self.fallback_take_dir()?,
+            None => Self::fallback_take_dir(&mut self.fallback_take_dir)?,
         };
-        let Some(r) = &mut self.recorder else { return Err(crate::localization::text("no audio input device").into()) };
         let plan = soundcraft_engine::io::plan_takes(&self.engine, &unsaved_dir, r.channels);
         if plan.is_empty() {
             return Err(crate::localization::text("no audio track is record-enabled").into());
@@ -224,13 +282,13 @@ impl SoundApp {
     /// The folder for the takes of a session never saved when there is no autosave folder, made on
     /// first use: exclusively and under a name nobody can guess, so another account cannot have
     /// made it first, with open permissions or as a link.
-    fn fallback_take_dir(&mut self) -> Result<std::path::PathBuf, String> {
-        if let Some(dir) = &self.fallback_take_dir {
+    fn fallback_take_dir(cached: &mut Option<std::path::PathBuf>) -> Result<std::path::PathBuf, String> {
+        if let Some(dir) = cached {
             return Ok(dir.clone());
         }
         let dir = soundcraft_engine::autosave::create_unique_folder(&std::env::temp_dir(), "SoundCraft")
             .map_err(|e| format!("temporary take folder: {e}"))?;
-        self.fallback_take_dir = Some(dir.clone());
+        *cached = Some(dir.clone());
         Ok(dir)
     }
 
@@ -261,6 +319,12 @@ impl SoundApp {
             rate: 0,
             takes: Vec::new(),
         });
+        if self.microphone_busy() {
+            self.microphone_placement = Some(plan.clone());
+            if let Some(mic) = &mut self.services.microphone {
+                mic.stop();
+            }
+        }
         self.punch = None;
         self.autosaved_rev = 0;
         let ids = soundcraft_engine::io::place_recording(&mut self.engine, &plan, takes);
@@ -423,6 +487,11 @@ impl SoundApp {
                     // The old capture belongs to the replaced document, never to the new one.
                     self.recorder = None;
                     self.recorder_failed = false;
+                    if let Some(mic) = &mut self.services.microphone {
+                        mic.cancel();
+                    }
+                    self.microphone_routes = None;
+                    self.microphone_placement = None;
                     self.punch = None;
                     self.gesture = None;
                     self.touched.clear();
@@ -554,12 +623,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_fallback_take_folder_is_made_once_under_the_temporary_folder() {
+    fn recording_without_an_input_leaves_the_take_folder_unallocated() {
         let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, crate::Services::default());
-        let a = app.fallback_take_dir().unwrap();
+        assert!(app.arm_recorder().is_err());
+        assert!(app.fallback_take_dir.is_none());
+    }
+
+    #[test]
+    fn the_fallback_take_folder_is_made_once_under_the_temporary_folder() {
+        let mut cached = None;
+        let a = SoundApp::fallback_take_dir(&mut cached).unwrap();
         assert_eq!(a.parent(), Some(std::env::temp_dir().as_path()));
         assert!(a.is_dir());
-        assert_eq!(app.fallback_take_dir().unwrap(), a, "the same folder for the rest of the run");
+        assert_eq!(SoundApp::fallback_take_dir(&mut cached).unwrap(), a, "the same folder for the rest of the run");
         let _ = std::fs::remove_dir_all(&a);
     }
 }
