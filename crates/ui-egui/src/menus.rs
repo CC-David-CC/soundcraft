@@ -266,6 +266,10 @@ pub fn tree() -> Vec<MenuNode> {
     roots
 }
 
+pub(crate) fn available_in_session(hosted: bool, command: &str) -> bool {
+    !hosted || !matches!(command, "app.checkForUpdates" | "help.checkForUpdates")
+}
+
 pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::current();
     let menu_entries_enabled = !app.ui.show_preferences;
@@ -282,7 +286,7 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                         if ui.add_enabled(preferences_enabled, egui::Button::new(crate::localization::text("Preferences..."))).clicked() {
                             let _ = app.run("setup.preferences", json!({"value": true}));
                         }
-                        if ui.button(crate::localization::text("Check for Updates…")).clicked() {
+                        if app.services.account_session.is_none() && ui.button(crate::localization::text("Check for Updates…")).clicked() {
                             let _ = app.run("app.checkForUpdates", json!({}));
                         }
                         if ui.button(crate::localization::text("Session Info")).clicked() {
@@ -387,6 +391,9 @@ fn menu_node(app: &mut SoundApp, ui: &mut egui::Ui, n: &MenuNode, extra: &[(&str
         return;
     }
     let id = command_for_path(&n.path, extra);
+    if id.as_deref().is_some_and(|id| !available_in_session(app.services.account_session.is_some(), id)) {
+        return;
+    }
     let (enabled, checked) = item_state(app, &n.path, id.as_deref());
     let label = live_label(app, id.as_deref()).unwrap_or_else(|| crate::localization::text(&n.label).to_string());
     let label = if checked { format!("✔ {label}") } else { label };

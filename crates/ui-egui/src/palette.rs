@@ -17,7 +17,7 @@ struct Entry {
     shortcut: String,
 }
 
-fn entries() -> Vec<Entry> {
+fn entries(hosted: bool) -> Vec<Entry> {
     let mut v: Vec<Entry> = soundcraft_engine::command_specs()
         .iter()
         .map(|c| Entry {
@@ -27,6 +27,7 @@ fn entries() -> Vec<Entry> {
     for (id, label, path, sc) in crate::menus::UI_COMMANDS {
         v.push(Entry { id: id.to_string(), label: label.to_string(), path: path.replace(" > ", " › "), shortcut: sc.unwrap_or("").to_string() });
     }
+    v.retain(|entry| crate::menus::available_in_session(hosted, &entry.id));
     v
 }
 
@@ -81,7 +82,7 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
             );
             r.request_focus();
             let q = app.palette.query.trim().to_string();
-            let mut hits: Vec<(i32, Entry)> = entries()
+            let mut hits: Vec<(i32, Entry)> = entries(app.services.account_session.is_some())
                 .into_iter()
                 .filter_map(|e| {
                     let label = crate::localization::text(&e.label);
@@ -122,7 +123,11 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
         });
     if let Some(id) = run {
         close = true;
-        let path = entries().into_iter().find(|e| e.id == id).map(|e| e.path.replace(" › ", " > ")).unwrap_or_default();
+        let path = entries(app.services.account_session.is_some())
+            .into_iter()
+            .find(|e| e.id == id)
+            .map(|e| e.path.replace(" › ", " > "))
+            .unwrap_or_default();
         crate::menus::invoke_menu(app, &id, &path);
     }
     if close {
@@ -133,6 +138,14 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn account_session_search_keeps_about_and_omits_installation_updates() {
+        let choices = super::entries(true);
+        assert!(choices.iter().any(|c| c.id == "window.about"));
+        assert!(choices.iter().all(|c| c.id != "app.checkForUpdates" && c.id != "help.checkForUpdates"));
+        assert!(super::entries(false).iter().any(|c| c.id == "app.checkForUpdates"));
+    }
+
     #[test]
     fn scoring_prefers_substrings() {
         assert!(super::score("Duplicate", "dup") > super::score("Duplicate", "dpl"));

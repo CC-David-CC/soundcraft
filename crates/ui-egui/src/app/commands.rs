@@ -10,6 +10,9 @@ impl SoundApp {
     /// Run a command; errors go to the status line. Returns the result.
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
         let _language = crate::localization::enter(self.ui.language);
+        if !crate::menus::available_in_session(self.services.account_session.is_some(), id) {
+            return Err("The desktop manages updates for this session.".into());
+        }
         let account_session = self.routes_account_session(id);
         let replaces_session = matches!(id, "session.new" | "session.open" | "session.close" | "session.revert");
         if (replaces_session || (account_session && id == "app.quit")) && bounce::refuses_session_switch(self) {
