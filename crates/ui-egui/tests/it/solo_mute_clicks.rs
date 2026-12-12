@@ -119,7 +119,7 @@ fn alt_click_on_mute_sets_every_track_to_match() {
     click(&mut h, "Mute for Snare", ALT);
     assert_eq!(muted(&h), every_track(&h));
     click(&mut h, "Mute for Kick", Modifiers::NONE);
-    assert!(!muted(&h).contains(&"Kick".to_string()));
+    assert!(!muted(&h).iter().any(|name| name == "Kick"));
     click(&mut h, "Mute for Snare", ALT);
     assert!(muted(&h).is_empty(), "{:?}", muted(&h));
 }
