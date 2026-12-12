@@ -365,6 +365,8 @@ Current prebuilt FreeBSD release packages require FreeBSD 15.1 or later. They ar
 
 ### Web (WebAssembly)
 
+To record, create an audio track, arm it, then press **Record** and allow microphone access. **Stop** releases the microphone and places the recorded audio on the armed tracks. Save the session bundle to keep its audio with the project. Microphone recording requires HTTPS or localhost.
+
 | Build | File | Notes |
 |---|---|---|
 | Static site | `soundcraft-web-<ver>.zip` | Runs in a modern browser; host it on any static server |

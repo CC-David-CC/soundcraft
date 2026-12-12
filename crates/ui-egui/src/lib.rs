@@ -77,7 +77,7 @@ mod exit_hook_tests;
 #[cfg(test)]
 use app::{automation_step_due, editor_changes, editor_states_due, failed_plugin_status};
 pub use channel_titles::{os_title, os_title_with_section};
-pub use services::Services;
+pub use services::{AccountSessionFn, AccountSessionRequest, CaptureEvent, Microphone, Services};
 pub use state::{DragSource, MainWindow};
 
 /// The version line this build reports: the app binary sets the compiled identity once at start-up
@@ -408,6 +408,8 @@ pub struct SoundApp {
     pub player: Option<Player>,
     /// Input capture, opened on first record.
     pub recorder: Option<soundcraft_playback::record::Recorder>,
+    microphone_routes: Option<Vec<soundcraft_engine::io::InputTake>>,
+    microphone_placement: Option<soundcraft_engine::io::Recording>,
     record_start: Samples,
     /// How far behind `record_start` the player was hearing when the pass was punched in on the
     /// fly (the output latency, see `Player::heard_lag`); 0 for a pass started from stop. The

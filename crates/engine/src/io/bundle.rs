@@ -18,6 +18,106 @@ pub(super) struct BundleLimits {
 }
 
 const BUNDLE_LIMITS: BundleLimits = BundleLimits { entries: 10_000, bytes: 1 << 30 };
+pub const ACCOUNT_BUNDLE_BYTES: u64 = 128 * 1024 * 1024;
+const ACCOUNT_BUNDLE_LIMITS: BundleLimits = BundleLimits { entries: BUNDLE_LIMITS.entries, bytes: ACCOUNT_BUNDLE_BYTES };
+
+/// The exact SoundCraft session awaiting confirmation of an account write.
+pub struct PreparedAccountBundle {
+    document_identity: Arc<()>,
+    write_generation: u64,
+    previous_saved: Arc<Session>,
+    previous_path: Option<String>,
+    snapshot: Arc<Session>,
+    path: String,
+}
+
+fn account_bundle_name(path: &str) -> Result<&str> {
+    let suffix = format!(".{BUNDLE_EXTENSION}");
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if name.len() <= suffix.len()
+        || !name.to_ascii_lowercase().ends_with(&suffix)
+        || path.len() > 2048
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || path.chars().any(|ch| ch == '\\' || ch.is_control())
+    {
+        return Err(EngineError::Io(format!("Choose an account-relative {suffix} path.")));
+    }
+    Ok(name)
+}
+
+impl Engine {
+    /// Open a portable bundle supplied by the account host and retain its canonical account path.
+    pub fn open_account_bundle(&mut self, path: &str, bytes: &[u8]) -> Result<Vec<String>> {
+        let name = account_bundle_name(path)?;
+        if !bytes.starts_with(b"PK\x03\x04") {
+            return Err(EngineError::Io("The account file is not a portable SoundCraft bundle.".into()));
+        }
+        if bytes.len() as u64 > ACCOUNT_BUNDLE_BYTES {
+            return Err(EngineError::Io("The account project exceeds the SoundCraft bundle limit.".into()));
+        }
+        let warnings = open_session_bytes_within(self, name, bytes, ACCOUNT_BUNDLE_LIMITS)?;
+        self.path = Some(path.to_owned());
+        Ok(warnings)
+    }
+
+    /// Restore unsaved account work. The account host chooses a binding only if the base still matches.
+    pub fn restore_account_bundle(&mut self, path: Option<&str>, bytes: &[u8]) -> Result<Vec<String>> {
+        let untitled = format!("Untitled.{BUNDLE_EXTENSION}");
+        let warnings = self.open_account_bundle(path.unwrap_or(&untitled), bytes)?;
+        self.path = path.map(str::to_owned);
+        self.recovered_account_draft = true;
+        Ok(warnings)
+    }
+
+    /// Capture a portable session and its audio for the account host to write.
+    pub fn prepare_account_bundle(&self, path: &str) -> Result<(PreparedAccountBundle, Vec<u8>)> {
+        account_bundle_name(path)?;
+        let snapshot = self.session_arc();
+        let bytes = self.capture_account_draft()?;
+        Ok((
+            PreparedAccountBundle {
+                document_identity: self.document_identity.clone(),
+                write_generation: self.account_write_generation,
+                previous_saved: self.saved.clone(),
+                previous_path: self.path.clone(),
+                snapshot,
+                path: path.to_owned(),
+            },
+            bytes,
+        ))
+    }
+
+    /// Serialize account recovery and Save through the same bounded portable format.
+    pub fn capture_account_draft(&self) -> Result<Vec<u8>> {
+        let session = self.session();
+        if !session.videos.is_empty() {
+            return Err(EngineError::Io("Account bundles do not support linked video.".into()));
+        }
+        let (bytes, _) = session_bundle_within(session, ACCOUNT_BUNDLE_LIMITS)?;
+        if bytes.len() as u64 > ACCOUNT_BUNDLE_BYTES {
+            return Err(EngineError::Io("The account project exceeds the SoundCraft bundle limit.".into()));
+        }
+        Ok(bytes)
+    }
+
+    /// A confirmed write binds the captured revision and leaves any later edits in the active session.
+    pub fn adopt_account_bundle(&mut self, saved: PreparedAccountBundle) -> Result<()> {
+        if !Arc::ptr_eq(&saved.document_identity, &self.document_identity)
+            || saved.write_generation != self.account_write_generation
+            || !Arc::ptr_eq(&saved.previous_saved, &self.saved)
+            || self.path != saved.previous_path
+        {
+            return Err(EngineError::Io("The account save no longer matches this SoundCraft session.".into()));
+        }
+        self.path = Some(saved.path);
+        self.saved = saved.snapshot;
+        self.account_write_generation = self.account_write_generation.wrapping_add(1);
+        self.recovered_account_draft = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.dirty = !Arc::ptr_eq(&self.doc, &self.saved);
+        Ok(())
+    }
+}
 
 /// The session as a bundle: `<name>.scraft` plus every source's audio as 32-bit float WAV under
 /// `Audio Files/` (stored, not compressed: audio barely compresses). Returns the bytes and the
@@ -53,8 +153,12 @@ pub(super) fn save_session_bundle(e: &mut Engine, path: &str) -> Result<usize> {
 /// `.scraft`, whose audio is then reported missing. Returns the missing media, like
 /// [`open_session`].
 pub fn open_session_bytes(e: &mut Engine, name: &str, bytes: &[u8]) -> Result<Vec<String>> {
+    open_session_bytes_within(e, name, bytes, BUNDLE_LIMITS)
+}
+
+fn open_session_bytes_within(e: &mut Engine, name: &str, bytes: &[u8], limits: BundleLimits) -> Result<Vec<String>> {
     let (text, mut files) = if bytes.starts_with(b"PK\x03\x04") {
-        read_bundle(bytes, BUNDLE_LIMITS)?
+        read_bundle(bytes, limits)?
     } else {
         (super::session_bytes_text(name, bytes)?, std::collections::HashMap::new())
     };
@@ -101,6 +205,48 @@ pub fn open_session_bytes(e: &mut Engine, name: &str, bytes: &[u8]) -> Result<Ve
 #[cfg(test)]
 mod bundle_tests {
     use super::*;
+
+    #[test]
+    fn account_bundle_confirmation_preserves_later_edits_and_rejects_a_stale_receipt() {
+        let mut engine = crate::demo::demo_engine();
+        engine.session_mut().name = "Captured session".into();
+        let (capture, bytes) = engine.prepare_account_bundle("Projects/Session.scraftz").unwrap();
+        let (stale, _) = engine.prepare_account_bundle("Projects/Other.scraftz").unwrap();
+        assert!(engine.is_dirty());
+        assert!(engine.path.is_none());
+        engine.session_mut().name = "Newer edit".into();
+        engine.adopt_account_bundle(capture).unwrap();
+        assert_eq!(engine.path.as_deref(), Some("Projects/Session.scraftz"));
+        assert_eq!(engine.session().name, "Newer edit");
+        assert!(engine.is_dirty());
+        assert!(engine.adopt_account_bundle(stale).is_err());
+        let mut reopened = Engine::default();
+        assert!(reopened.open_account_bundle("../Session.scraftz", &bytes).is_err());
+        assert!(reopened.open_account_bundle("Projects/Session.scraftz", b"{}").is_err());
+        assert!(reopened.open_account_bundle("Projects/Session.scraftz", &bytes).unwrap().is_empty());
+        assert_eq!(reopened.path.as_deref(), Some("Projects/Session.scraftz"));
+        assert_eq!(reopened.session().name, "Captured session");
+        let draft = engine.capture_account_draft().unwrap();
+        reopened.restore_account_bundle(None, &draft).unwrap();
+        assert_eq!(reopened.session().name, "Newer edit");
+        assert!(reopened.path.is_none());
+        assert!(reopened.is_dirty());
+        for path in [Some("Projects/Session.scraftz"), None] {
+            reopened.restore_account_bundle(path, &bytes).unwrap();
+            assert_eq!(reopened.path.as_deref(), path);
+            assert!(reopened.is_dirty());
+        }
+        let (current, _) = engine.prepare_account_bundle("Projects/Session.scraftz").unwrap();
+        engine.adopt_account_bundle(current).unwrap();
+        assert!(!engine.is_dirty());
+        let (confirmed, _) = engine.prepare_account_bundle("Projects/Session.scraftz").unwrap();
+        let (obsolete, _) = engine.prepare_account_bundle("Projects/Other.scraftz").unwrap();
+        engine.adopt_account_bundle(confirmed).unwrap();
+        assert!(engine.adopt_account_bundle(obsolete).is_err());
+        let (prior, _) = engine.prepare_account_bundle("Projects/Session.scraftz").unwrap();
+        engine.replace_session(Session::default());
+        assert!(engine.adopt_account_bundle(prior).is_err());
+    }
 
     #[test]
     fn a_session_too_large_to_parse_is_refused_from_bytes() {

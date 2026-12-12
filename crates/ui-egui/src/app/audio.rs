@@ -13,7 +13,7 @@ impl SoundApp {
     /// recreated with the new player. Refused while recording, which would lose the take; `ui.audio`
     /// then stays the configuration of the open device.
     pub fn apply_audio_config(&mut self, cfg: soundcraft_playback::AudioConfig) -> Result<(), String> {
-        if self.engine.transport.recording {
+        if self.engine.transport.recording || self.microphone_busy() {
             return Err(crate::localization::text("stop recording before changing the audio device").into());
         }
         self.ui.audio = cfg;
@@ -36,7 +36,7 @@ impl SoundApp {
 
     /// Open the input device once (for recording and input monitoring) and feed the player.
     pub(super) fn ensure_input(&mut self) {
-        if self.recorder.is_some() || self.recorder_failed || self.player.is_none() {
+        if self.services.microphone.is_some() || self.recorder.is_some() || self.recorder_failed || self.player.is_none() {
             return;
         }
         match soundcraft_playback::record::Recorder::open_with(&self.ui.audio) {

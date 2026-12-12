@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 /// commands run from it, newest first.
 #[derive(Default)]
 pub struct PaletteState {
-    built: Option<(Language, Vec<HelpEntry>, SearchIndex)>,
+    built: Option<(Language, bool, Vec<HelpEntry>, SearchIndex)>,
     recents: Vec<CommandRef>,
 }
 
@@ -65,10 +65,13 @@ pub(crate) fn catalog(mac: bool) -> Option<AppCatalog> {
 
 /// The palette's rows in the interface language: the translated label and menu path, found by the English label, the
 /// English menu path and the command id too.
-fn entries() -> Vec<HelpEntry> {
+fn session_commands(hosted: bool) -> impl Iterator<Item = Command> {
+    commands().into_iter().filter(move |command| crate::menus::available_in_session(hosted, command.id))
+}
+
+fn entries(hosted: bool) -> Vec<HelpEntry> {
     let text = crate::localization::text;
-    commands()
-        .into_iter()
+    session_commands(hosted)
         .map(|c| {
             HelpEntry::new(CommandRef::new(c.id), text(c.label).to_owned())
                 .with_english(c.label)
@@ -84,14 +87,15 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
         return;
     }
     let language = crate::localization::current_language();
-    if app.palette.built.as_ref().is_none_or(|(built, _, _)| *built != language) {
-        let entries = entries();
+    let hosted = app.services.account_session.is_some();
+    if app.palette.built.as_ref().is_none_or(|(built, account, _, _)| *built != language || *account != hosted) {
+        let entries = entries(hosted);
         let env = Env::of(ui);
         let view = env.view();
         let index = SearchIndex::new(&view, &entries, &Synonyms::of(&view.words::<SearchWords>()));
-        app.palette.built = Some((language, entries, index));
+        app.palette.built = Some((language, hosted, entries, index));
     }
-    let PaletteState { built: Some((_, entries, index)), recents } = &mut app.palette else {
+    let PaletteState { built: Some((_, _, entries, index)), recents } = &mut app.palette else {
         return;
     };
     let mut open = true;
@@ -108,4 +112,11 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
         // After the command: picking Window › Search toggles the flag, and the palette must still close.
         app.ui.show_search = false;
     }
+}
+
+#[test]
+fn account_session_search_keeps_about_and_omits_installation_updates() {
+    assert!(session_commands(true).any(|c| c.id == "window.about"));
+    assert!(session_commands(true).all(|c| c.id != "app.checkForUpdates" && c.id != "help.checkForUpdates"));
+    assert!(session_commands(false).any(|c| c.id == "app.checkForUpdates"));
 }

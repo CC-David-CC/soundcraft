@@ -24,7 +24,7 @@ pub(super) fn about(app: &mut SoundApp, ctx: &egui::Context) {
             ui.data_mut(|d| d.insert_temp(tab_id, tab));
             ui.separator();
             match tab {
-                1 => crate::credits::contributors_ui(ui),
+                1 => crate::credits::contributors_ui(ui, app.services.account_session.is_none()),
                 2 => crate::credits::models_ui(ui),
                 _ => {
                     let channel = crate::os_window::name_for(crate::os_window::identity());
@@ -36,8 +36,10 @@ pub(super) fn about(app: &mut SoundApp, ctx: &egui::Context) {
                     }
                     ui.label(crate::localization::text("An open-source digital audio workstation from the ArtCraft team."));
                     ui.label(crate::localization::text("Dual-licensed MIT OR Apache-2.0. Made with Rust and egui."));
-                    ui.hyperlink_to("getartcraft.com/apps/soundcraft", "https://getartcraft.com/apps/soundcraft");
-                    ui.hyperlink_to(crate::localization::text("Join us on Discord"), "https://discord.gg/artcraft");
+                    if app.services.account_session.is_none() {
+                        ui.hyperlink_to("getartcraft.com/apps/soundcraft", "https://getartcraft.com/apps/soundcraft");
+                        ui.hyperlink_to(crate::localization::text("Join us on Discord"), "https://discord.gg/artcraft");
+                    }
                 }
             }
         });

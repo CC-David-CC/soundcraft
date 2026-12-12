@@ -282,6 +282,10 @@ pub fn tree() -> Vec<MenuNode> {
     roots
 }
 
+pub(crate) fn available_in_session(hosted: bool, command: &str) -> bool {
+    !hosted || !matches!(command, "app.checkForUpdates" | "help.checkForUpdates")
+}
+
 pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::current();
     let menu_entries_enabled = !app.ui.show_preferences;
@@ -299,7 +303,10 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                             let _ = app.run("setup.preferences", json!({"value": true}));
                         }
                         // Nightly has no in-app updater: ArtCraft Launcher installs and updates it.
-                        if app.update_services_allowed() && ui.button(crate::localization::text("Check for Updates…")).clicked() {
+                        if app.services.account_session.is_none()
+                            && app.update_services_allowed()
+                            && ui.button(crate::localization::text("Check for Updates…")).clicked()
+                        {
                             let _ = app.run("app.checkForUpdates", json!({}));
                         }
                         if ui.button(crate::localization::text("Session Info")).clicked() {
@@ -404,6 +411,9 @@ fn menu_node(app: &mut SoundApp, ui: &mut egui::Ui, n: &MenuNode, extra: &[(&str
         return;
     }
     let id = command_for_path(&n.path, extra);
+    if id.as_deref().is_some_and(|id| !available_in_session(app.services.account_session.is_some(), id)) {
+        return;
+    }
     let (enabled, checked) = item_state(app, &n.path, id.as_deref());
     let label = live_label(app, id.as_deref()).unwrap_or_else(|| crate::localization::text(&n.label).to_string());
     let label = if checked { format!("✔ {label}") } else { label };
@@ -609,6 +619,10 @@ pub fn live_label(app: &SoundApp, id: Option<&str>) -> Option<String> {
 
 /// Menu-style invocation: may open a dialog.
 pub fn invoke_menu(app: &mut SoundApp, id: &str, path: &str) {
+    if id != "session.new" && app.routes_account_session(id) {
+        let _ = app.run(id, json!({}));
+        return;
+    }
     if id == "file.import_aaf" || path == "File > Import > Session Data..." {
         let _ = crate::aaf_import::command(app, &json!({}));
         return;
@@ -647,6 +661,10 @@ pub fn invoke_menu(app: &mut SoundApp, id: &str, path: &str) {
 /// Keyboard shortcut for a dialog command, or one that would close a modified session: open its
 /// dialog. Returns true when handled.
 pub fn invoke_shortcut_dialog(app: &mut SoundApp, id: &str) -> bool {
+    if id != "session.new" && app.routes_account_session(id) {
+        let _ = app.run(id, json!({}));
+        return true;
+    }
     if id == "file.import_aaf" {
         let _ = crate::aaf_import::command(app, &json!({}));
         return true;
