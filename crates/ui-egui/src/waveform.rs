@@ -36,7 +36,7 @@ fn mean_power(runs: &[f32], first: usize, frames: u64) -> Option<f32> {
         let w = frames.saturating_sub((first + k) as u64 * len).min(len) as f64;
         (sum + f64::from(m) * w, weight + w)
     });
-    (weight > 0.0).then(|| (sum / weight) as f32)
+    if weight > 0.0 { Some((sum / weight) as f32) } else { None }
 }
 
 type Overview<'a> = (&'a [Vec<(f32, f32)>], &'a [Vec<f32>], u64);

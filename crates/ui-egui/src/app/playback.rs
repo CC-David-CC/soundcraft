@@ -494,37 +494,39 @@ impl SoundApp {
         }
     }
 
+    fn reset_transport_session(&mut self) {
+        if let Some(p) = &self.player {
+            p.stop();
+            p.set_recording(false);
+            p.set_speed(1.0);
+            p.locate(self.engine.transport.position);
+        }
+        self.sim = None;
+        // The old capture belongs to the replaced document, never to the new one.
+        self.recorder = None;
+        self.recorder_failed = false;
+        if let Some(mic) = &mut self.services.microphone {
+            mic.cancel();
+        }
+        self.microphone_routes = None;
+        self.microphone_placement = None;
+        self.punch = None;
+        self.gesture = None;
+        self.touched.clear();
+        self.touched_sends.clear();
+        self.last_write_at = i64::MIN;
+        self.edit_layout.follow_hold = false;
+        self.meters.clear();
+        self.main_meter = MeterDisplay::default();
+    }
+
     /// Apply engine transport requests to the player and recorder, read back the position and refresh meters. A reset
     /// request also clears per-document capture, edit-gesture and meter state.
     pub(crate) fn handle_transport(&mut self, dt: f32) {
         let reqs: Vec<TransportRequest> = std::mem::take(&mut self.engine.transport_requests);
         for r in reqs {
             match r {
-                TransportRequest::ResetSession => {
-                    if let Some(p) = &self.player {
-                        p.stop();
-                        p.set_recording(false);
-                        p.set_speed(1.0);
-                        p.locate(self.engine.transport.position);
-                    }
-                    self.sim = None;
-                    // The old capture belongs to the replaced document, never to the new one.
-                    self.recorder = None;
-                    self.recorder_failed = false;
-                    if let Some(mic) = &mut self.services.microphone {
-                        mic.cancel();
-                    }
-                    self.microphone_routes = None;
-                    self.microphone_placement = None;
-                    self.punch = None;
-                    self.gesture = None;
-                    self.touched.clear();
-                    self.touched_sends.clear();
-                    self.last_write_at = i64::MIN;
-                    self.edit_layout.follow_hold = false;
-                    self.meters.clear();
-                    self.main_meter = MeterDisplay::default();
-                }
+                TransportRequest::ResetSession => self.reset_transport_session(),
                 TransportRequest::Play => {
                     if !self.is_playing() {
                         self.play_from_selection();
