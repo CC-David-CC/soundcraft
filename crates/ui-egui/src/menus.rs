@@ -359,7 +359,7 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                 }
                 let title = format!(
                     "{}{}  —  {}",
-                    app.engine.session().name,
+                    app.caption_name(),
                     if app.engine.is_dirty() { " *" } else { "" },
                     if app.ui.window == MainWindow::Edit || app.ui.mix_separate {
                         crate::localization::text("Edit")
@@ -368,7 +368,8 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                     }
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(title).color(t.text_dim));
+                    let label = egui::Label::new(egui::RichText::new(title).color(t.text_dim));
+                    ui.add(if app.services.account_session.is_some() { label.truncate() } else { label });
                 });
             });
         },

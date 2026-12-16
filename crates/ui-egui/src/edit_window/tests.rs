@@ -2,6 +2,23 @@ use super::*;
 use egui::accesskit::Role;
 use egui_kittest::{Harness, kittest::Queryable};
 
+#[test]
+fn hosted_footer_follows_the_confirmed_filename_and_preserves_feedback() {
+    let services = crate::Services { account_session: Some(Box::new(|_| Ok(()))), ..crate::Services::default() };
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, services);
+    let (save, bytes) = app.engine.prepare_account_bundle("Music/Beacon.scraftz").unwrap();
+    let session = app.engine.session().name.clone();
+    assert!(status_text(&app).starts_with(&session));
+    app.engine.adopt_account_bundle(save).unwrap();
+    app.ui.status = "Recording finished".into();
+    let saved = status_text(&app);
+    assert!(saved.starts_with("Beacon.scraftz") && saved.contains(&app.ui.status));
+    app.open_account_session(Some("Other/Take 2.scraftz"), &bytes, false).unwrap();
+    assert!(status_text(&app).starts_with("Take 2.scraftz"));
+    app.open_account_session(None, &bytes, true).unwrap();
+    assert!(status_text(&app).starts_with(&session));
+}
+
 /// A trim cannot snap to the clip's own old boundary in Clips/Markers mode.
 #[test]
 fn clips_markers_trim_ignores_the_trimmed_clip() {

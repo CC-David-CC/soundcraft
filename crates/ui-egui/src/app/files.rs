@@ -1,6 +1,17 @@
 use super::{SoundApp, midi_editor};
 
 impl SoundApp {
+    /// The host confirms a file binding separately from the name embedded in a portable session.
+    pub(crate) fn caption_name(&self) -> &str {
+        if self.services.account_session.is_some()
+            && let Some(path) = self.engine.path.as_deref()
+            && let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty())
+        {
+            return name;
+        }
+        &self.engine.session().name
+    }
+
     /// The open document was replaced outside [`Self::run`] (Recover, a session the browser read
     /// as bytes). Screenshot requests admitted for the old document must never receive the new
     /// one's pixels, so every replacement path bumps the epoch.
@@ -184,5 +195,28 @@ impl SoundApp {
             }
         }
         best.map(|(_, p)| p)
+    }
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::SoundApp;
+    use crate::Services;
+
+    #[test]
+    fn hosted_caption_follows_confirmed_files_without_renaming_the_session() {
+        let services = Services { account_session: Some(Box::new(|_| Ok(()))), ..Services::default() };
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, services);
+        let session = app.engine.session().name.clone();
+        let path = "Music/Session 1.scraftz";
+        let (save, bytes) = app.engine.prepare_account_bundle(path).unwrap();
+        assert_eq!(app.caption_name(), session);
+        app.engine.adopt_account_bundle(save).unwrap();
+        assert_eq!(app.caption_name(), "Session 1.scraftz");
+        assert_eq!(app.engine.session().name, session);
+        app.open_account_session(Some("Other/Reopened.scraftz"), &bytes, false).unwrap();
+        assert_eq!(app.caption_name(), "Reopened.scraftz");
+        app.open_account_session(None, &bytes, true).unwrap();
+        assert_eq!(app.caption_name(), app.engine.session().name);
     }
 }

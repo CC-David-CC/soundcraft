@@ -27,19 +27,40 @@ pub fn show(app: &mut SoundApp, ui: &mut Ui) {
     // Solid bar: it takes its own strip under the groups instead of floating over their bottom row.
     // ponytail: HEIGHT (4 + 64 + the 10 pt bar) is sized for it by hand; taller groups would clip it.
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    // The normal transport ends near 1240 points. Keep it reachable beside a scrolling
+    // strip when a hosted editor is tiled, even as the user scrolls to the other tools.
+    if app.services.account_session.is_some() && ui.available_width() < 1260.0 {
+        ui.horizontal_top(|ui| {
+            ui.add_space(8.0);
+            transport(app, ui);
+            ui.vertical(|ui| tool_strip(app, ui, true));
+        });
+    } else {
+        tool_strip(app, ui, false);
+    }
+}
+
+fn tool_strip(app: &mut SoundApp, ui: &mut Ui, compact: bool) {
     egui::ScrollArea::horizontal()
-        .id_salt("edit_toolbar_scroll")
+        .id_salt(if compact { "compact_edit_toolbar_scroll" } else { "edit_toolbar_scroll" })
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
+                if compact {
+                    counters(app, ui);
+                }
                 edit_modes(app, ui);
                 zoom_group(app, ui);
                 tools(app, ui);
-                counters(app, ui);
+                if !compact {
+                    counters(app, ui);
+                }
                 grid_nudge(app, ui);
-                transport(app, ui);
+                if !compact {
+                    transport(app, ui);
+                }
                 tempo_meter(app, ui);
                 output_meter(app, ui);
             });
@@ -601,20 +622,26 @@ fn transport(app: &mut SoundApp, ui: &mut Ui) {
                 let (r, resp) = ui.allocate_exact_size(vec2(38.0, 28.0), Sense::click());
                 key(ui.painter(), r, &resp, key_fill(&resp));
                 icons::draw(ui.painter(), r.shrink(5.0), "stop", if playing { t.text } else { t.accent });
-                if resp.on_hover_text(crate::localization::text("Stop (Space)")).clicked() {
+                let tip = crate::localization::text("Stop (Space)");
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), !playing, tip));
+                if resp.on_hover_text(tip).clicked() {
                     let _ = app.run("transport.stop", json!({}));
                 }
                 let (r, resp) = ui.allocate_exact_size(vec2(38.0, 28.0), Sense::click());
                 key(ui.painter(), r, &resp, if playing { Color32::from_rgb(40, 90, 50) } else { key_fill(&resp) });
                 icons::draw(ui.painter(), r.shrink(5.0), "play", if playing { Color32::from_rgb(120, 255, 140) } else { t.counter_text });
-                if resp.on_hover_text(crate::localization::text("Play (Space)")).clicked() {
+                let tip = crate::localization::text("Play (Space)");
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), playing, tip));
+                if resp.on_hover_text(tip).clicked() {
                     let _ = app.run("transport.play", json!({}));
                 }
                 let (r, resp) = ui.allocate_exact_size(vec2(38.0, 28.0), Sense::click());
                 key(ui.painter(), r, &resp, if recording { Color32::from_rgb(110, 30, 30) } else { key_fill(&resp) });
                 icons::draw(ui.painter(), r.shrink(5.0), "record", t.rec);
                 // macOS gives Cmd+Space to Spotlight unless the user frees it, so name F12 first.
-                let resp = resp.on_hover_text(crate::localization::text("Record (F12 or Cmd+Space)"));
+                let tip = crate::localization::text("Record (F12 or Cmd+Space)");
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), recording, tip));
+                let resp = resp.on_hover_text(tip);
                 if let Some(why) = app.record_hint() {
                     // Below the whole group, so the hint covers none of its buttons.
                     let below = Rect::from_min_max(r.min, pos2(r.max.x, g.max.y));
@@ -736,6 +763,36 @@ mod tests {
     use super::*;
     use crate::Services;
     use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn hosted_transport_is_visible_in_a_tile_and_follows_tools_at_full_width() {
+        for width in [390.0, 684.0, 1368.0] {
+            let services = Services { account_session: Some(Box::new(|_| Ok(()))), ..Services::default() };
+            let app = SoundApp::new(soundcraft_engine::Engine::default(), None, services);
+            let size = vec2(width, HEIGHT + 24.0);
+            let mut ready = false;
+            let mut h = Harness::builder().with_size(size).build_ui_state(
+                move |ui, app: &mut SoundApp| {
+                    if !ready {
+                        crate::fonts::install(ui.ctx(), false);
+                        ready = true;
+                        return;
+                    }
+                    show(app, ui);
+                },
+                app,
+            );
+            h.run_steps(3);
+            let viewport = Rect::from_min_size(egui::Pos2::ZERO, size);
+            for label in ["Stop (Space)", "Play (Space)", "Record (F12 or Cmd+Space)"] {
+                let rect = h.get_by_label(label).rect();
+                assert!(rect.is_positive() && viewport.contains_rect(rect), "{label} at {width}: {rect:?}");
+            }
+            if width > 1300.0 {
+                assert!(h.get_by_label("Trim (F6)").rect().right() < h.get_by_label("Play (Space)").rect().left());
+            }
+        }
+    }
 
     /// Builds a compact Grid/Nudge toolbar test harness.
     fn harness() -> Harness<'static, SoundApp> {

@@ -102,9 +102,7 @@ fn dock_tabs(app: &mut SoundApp, ui: &mut Ui) {
     }
 }
 
-fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
-    let t = Tokens::current();
-    let r = ui.max_rect();
+fn status_text(app: &SoundApp) -> String {
     let s = app.engine.session();
     let depth = match s.bit_depth {
         soundcraft_model::BitDepthSetting::Int16 => crate::localization::text("16-bit"),
@@ -112,9 +110,15 @@ fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
         soundcraft_model::BitDepthSetting::Float32 => crate::localization::text("32-bit float"),
     };
     let tracks = if s.tracks.len() == 1 { crate::localized_format!("1 track") } else { crate::localized_format!("{n} tracks", n = s.tracks.len()) };
-    let mut left = crate::localized_format!("{} · {} Hz · {} · {} · {}", s.name, s.sample_rate.hz(), depth, tracks, app.ui.status);
+    let mut left = crate::localized_format!("{} · {} Hz · {} · {} · {}", app.caption_name(), s.sample_rate.hz(), depth, tracks, app.ui.status);
     soundcraft_model::truncate_chars(&mut left, 4 * soundcraft_model::MAX_NAME_CHARS);
-    ui.painter().text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, left, regular(11.0), t.text_dim);
+    left
+}
+
+fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
+    let t = Tokens::current();
+    let r = ui.max_rect();
+    ui.painter().text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, status_text(app), regular(11.0), t.text_dim);
     let undo = app.engine.undo_label().map_or(String::new(), |l| crate::localized_format!("Undo {l}", l = crate::localization::text(l)));
     ui.painter().text(
         pos2(r.max.x - 10.0, r.center().y),

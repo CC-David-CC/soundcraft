@@ -66,6 +66,14 @@
   <a href="#license-and-credits">License</a>
 </p>
 
+## SoundCraft in WebOS
+
+Choose **Track → New…**, confirm the audio track and press **Shift+R** to arm it. Click **Record**, allow microphone access when prompted, then click **Stop**. Use **Ctrl+Shift+S** to name your recording. Reopen the `.scraftz` project in Files and click **Play**. If a name is rejected, remove slashes and try again. The title and footer show the confirmed filename after the save succeeds.
+
+Guest projects live in the current tab. Download your work from Files before closing it. Recording needs a working microphone and browser permission. Browser tests use a generated tone to check the audio path, so they cannot confirm your microphone or speakers.
+
+The December 16, 2026 private WebOS preview passed in Chromium with both **NVIDIA RTX PRO 6000** and **SwiftShader software rendering**. Recording and playback worked at half width. The test saved a first recording in 12 seconds on GPU and 13 seconds in software, corrected invalid filenames, and reopened the edited project from Files. The complete guest workflow took about 29 and 32 seconds respectively. Signed-in storage, touch controls and physical devices still need separate testing.
+
 ## What it does
 
 SoundCraft follows the workflow audio engineers already know: an **Edit window** for arranging and

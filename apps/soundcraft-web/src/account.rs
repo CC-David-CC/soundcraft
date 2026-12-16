@@ -91,6 +91,7 @@ pub(crate) struct AccountHost {
     started: bool,
     pending: Option<Save>,
     dialog: Option<(u64, DialogAction)>,
+    save_dialog_error: Option<String>,
     next_id: u64,
     lease: Option<String>,
     finalized: bool,
@@ -132,6 +133,7 @@ impl AccountHost {
             started: false,
             pending: None,
             dialog: None,
+            save_dialog_error: None,
             next_id: 1,
             lease: None,
             finalized: false,
@@ -360,7 +362,11 @@ impl AccountHost {
         }
         let Some((_, action)) = self.dialog.take() else { return Ok(()) };
         match (field(packet, "outcome", 16).as_deref(), action) {
-            (Some("failed"), _) => Err(field(packet, "message", 250).unwrap_or_else(|| "The SoundCraft dialog failed.".into())),
+            (Some("failed"), action) => {
+                let error = field(packet, "message", 250).unwrap_or_else(|| "The SoundCraft dialog failed.".into());
+                self.save_dialog_error = matches!(action, DialogAction::Save { .. }).then(|| error.clone());
+                Err(error)
+            }
             (Some("destination"), DialogAction::Save { revision }) => {
                 if revision != app.engine.revision || Self::unfinished(app) || self.suspended() {
                     return Err("The session changed while choosing its save destination.".into());
@@ -388,6 +394,7 @@ impl AccountHost {
         }
         let Some(save) = self.pending.take() else { return Ok(()) };
         let adopted = outcome.as_deref() == Some("written") && app.engine.adopt_account_bundle(save.capture).is_ok();
+        settle_save_status(adopted, &mut app.ui.status, &mut self.save_dialog_error);
         self.parent.send(
             "save-settled",
             json!({"ticket":save.ticket.to_string(),"documentId":DOCUMENT,
@@ -456,4 +463,38 @@ fn start_session(app: &mut SoundApp, packet: &JsValue) -> Result<(), String> {
         return Err("Invalid SoundCraft bundle size.".into());
     }
     app.open_account_session(path.as_deref(), &Uint8Array::new(&bytes).to_vec(), recover)
+}
+
+/// A later edit or device warning may have replaced the filename error while the save was in flight.
+fn settle_save_status(adopted: bool, status: &mut String, save_dialog_error: &mut Option<String>) {
+    if adopted && save_dialog_error.take().as_deref() == Some(status.as_str()) {
+        status.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settle_save_status;
+
+    #[test]
+    fn hosted_save_error_clears_only_after_confirmation() {
+        let mut status = String::from("Invalid file name");
+        let mut error = Some(status.clone());
+        settle_save_status(false, &mut status, &mut error);
+        assert_eq!(status, "Invalid file name");
+        settle_save_status(true, &mut status, &mut error);
+        assert!(status.is_empty() && error.is_none());
+    }
+
+    #[test]
+    fn hosted_save_confirmation_preserves_newer_feedback() {
+        let mut status = String::from("Audio input disconnected");
+        let mut error = Some(String::from("Invalid file name"));
+        settle_save_status(true, &mut status, &mut error);
+        assert_eq!(status, "Audio input disconnected");
+        assert!(error.is_none());
+        status = "Invalid file name".into();
+        settle_save_status(true, &mut status, &mut error);
+        assert_eq!(status, "Invalid file name");
+    }
 }
